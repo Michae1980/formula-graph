@@ -306,7 +306,7 @@ def main() -> int:
     else:
         schema_mode = "内置零依赖校验（未找到 schema 文件）"
 
-    pack_files = sorted(data_dir.rglob("*.json"))
+    pack_files = sorted(p for p in data_dir.rglob("*.json") if p.name != "constants.json")
     if not pack_files:
         print("未在 data/ 目录下找到任何 JSON 数据包。")
         return 1
@@ -357,7 +357,7 @@ def main() -> int:
             print(f"  [ERROR] 推导 ID 跨包冲突: {did} -> {owners}")
             total_errors += 1
 
-    # 构建产物（site/ PWA、体积预算、零 fetch 与语法检查、隐私路径泄漏）校验
+    # 构建产物（site/ PWA、常数子库双向联动、对称/反例边一致性、体积预算、零 fetch 与语法检查、隐私路径泄漏）校验
     site_dir = repo_root / "site"
     if site_dir.exists():
         import shutil
@@ -374,7 +374,9 @@ def main() -> int:
             "icon-192.png",
             "icon-512.png",
             "assets/app.css",
+            "assets/analytics.js",
             "data/graph-data.js",
+            "data/constants.js",
         ]
         site_errors: list[str] = []
         for rel_f in req_site_files:
@@ -391,8 +393,60 @@ def main() -> int:
             except Exception as exc:
                 site_errors.append(f"site/manifest.webmanifest 解析失败: {exc}")
 
+        # P1: 物理常数与 SI 量纲子库双向联动校验（0 断链）+ 对称/反例边一致性校验
+        constants_json_path = repo_root / "data" / "constants.json"
+        master_bundle_path = repo_root / "bundles" / "master-graph-237.json"
+        if not constants_json_path.exists():
+            site_errors.append("缺少物理常数子库: data/constants.json")
+        elif master_bundle_path.exists():
+            def _norm_dim(d: str) -> str:
+                return re.sub(r"\s+", " ", re.sub(r"\{([^}]+)\}", r"\1", str(d or ""))).strip()
+
+            cdata = json.loads(constants_json_path.read_text(encoding="utf-8"))
+            mg = json.loads(master_bundle_path.read_text(encoding="utf-8"))
+            known_dims = set()
+            known_units = set()
+            known_qkinds = set()
+            for b in cdata.get("si_base_dimensions", []):
+                known_dims.add(_norm_dim(b.get("symbol", "")))
+                known_units.add(b.get("si_unit", ""))
+                known_qkinds.update(b.get("quantity_kinds", []))
+            for dd in cdata.get("derived_dimensions", []):
+                known_dims.add(_norm_dim(dd.get("dimension", "")))
+                for al in dd.get("aliases", []):
+                    known_dims.add(_norm_dim(al))
+                known_units.update(dd.get("si_units", []))
+                known_qkinds.update(dd.get("quantity_kinds", []))
+            for c in cdata.get("constants", []):
+                known_dims.add(_norm_dim(c.get("dimension", "")))
+                known_units.add(c.get("si_unit", ""))
+                known_qkinds.update(c.get("quantity_kinds", []))
+
+            missing_dims = set()
+            for f in mg.get("formulas", []):
+                for v in f.get("variables", []):
+                    dval = _norm_dim(v.get("dimension", ""))
+                    if dval and dval not in known_dims:
+                        missing_dims.add(dval)
+            if missing_dims:
+                site_errors.append(f"constants.json 缺少图谱变量量纲映射（断链）: {sorted(missing_dims)}")
+
+            # 对称边与反例边一致性校验
+            all_fids = {f["id"] for f in mg.get("formulas", [])}
+            for d in mg.get("derivations", []):
+                rt = d.get("relation_type")
+                to_id = d.get("to_formula_id")
+                from_ids = d.get("from_formula_ids", [])
+                if rt == "counterexample_to" and to_id not in all_fids:
+                    site_errors.append(f"counterexample_to 目标节点不存在: {d.get('id')} -> {to_id}")
+                if rt in ("equivalent_to", "dual_of"):
+                    if to_id not in all_fids or any(fid not in all_fids for fid in from_ids):
+                        site_errors.append(f"对称关系边端点缺失: {d.get('id')}")
+                    if to_id in from_ids:
+                        site_errors.append(f"对称关系边存在自环: {d.get('id')}")
+
         privacy_leaks = 0
-        for rel_f in ("index.html", "assets/app.css", "manifest.webmanifest", "sw.js", "data/graph-data.js"):
+        for rel_f in ("index.html", "assets/app.css", "assets/analytics.js", "manifest.webmanifest", "sw.js", "data/graph-data.js", "data/constants.js"):
             p = site_dir / rel_f
             if p.exists():
                 hits = local_path_re.findall(p.read_text(encoding="utf-8"))
@@ -401,10 +455,14 @@ def main() -> int:
                     site_errors.append(f"隐私红线违规: site/{rel_f} 含本机路径 {hits[:2]}")
 
         graph_js = site_dir / "data" / "graph-data.js"
+        constants_js = site_dir / "data" / "constants.js"
         app_css = site_dir / "assets" / "app.css"
+        analytics_js = site_dir / "assets" / "analytics.js"
         index_html = site_dir / "index.html"
         graph_js_kb = round(graph_js.stat().st_size / 1024, 1) if graph_js.exists() else 0.0
+        constants_js_kb = round(constants_js.stat().st_size / 1024, 1) if constants_js.exists() else 0.0
         app_css_kb = round(app_css.stat().st_size / 1024, 1) if app_css.exists() else 0.0
+        analytics_js_kb = round(analytics_js.stat().st_size / 1024, 1) if analytics_js.exists() else 0.0
         index_html_kb = round(index_html.stat().st_size / 1024, 1) if index_html.exists() else 0.0
 
         # 体积预算检查
@@ -412,18 +470,24 @@ def main() -> int:
             site_errors.append(f"体积超预算: site/index.html ({index_html_kb} KB > 300 KB)")
         if app_css_kb > 80.0:
             site_errors.append(f"体积超预算: site/assets/app.css ({app_css_kb} KB > 80 KB)")
+        if analytics_js_kb > 120.0:
+            site_errors.append(f"体积超预算: site/assets/analytics.js ({analytics_js_kb} KB > 120 KB)")
         if graph_js_kb > 600.0:
             site_errors.append(f"体积超预算: site/data/graph-data.js ({graph_js_kb} KB > 600 KB)")
+        if constants_js_kb > 80.0:
+            site_errors.append(f"体积超预算: site/data/constants.js ({constants_js_kb} KB > 80 KB)")
 
-        # 离线红线：site/index.html 零 fetch(
+        # 离线红线：site/index.html 与 site/assets/analytics.js 零 fetch(
         html_text = index_html.read_text(encoding="utf-8") if index_html.exists() else ""
         if re.search(r"\bfetch\s*\(", html_text):
             site_errors.append("离线红线违规: site/index.html 存在 fetch() 调用")
+        if analytics_js.exists() and re.search(r"\bfetch\s*\(", analytics_js.read_text(encoding="utf-8")):
+            site_errors.append("离线红线违规: site/assets/analytics.js 存在 fetch() 调用")
 
-        # Node 语法检查（graph-data.js、sw.js 与 index.html 内联 <script>）
+        # Node 语法检查（graph-data.js、constants.js、analytics.js、sw.js 与 index.html 内联 <script>）
         node_bin = shutil.which("node")
         if node_bin:
-            for js_rel in ("data/graph-data.js", "sw.js"):
+            for js_rel in ("data/graph-data.js", "data/constants.js", "assets/analytics.js", "sw.js"):
                 js_path = site_dir / js_rel
                 if js_path.exists():
                     proc = subprocess.run([node_bin, "--check", str(js_path)], capture_output=True, text=True)
@@ -445,9 +509,9 @@ def main() -> int:
 
         site_status = "PASS" if not site_errors else "FAIL"
         print(
-            f"\n[{site_status}] site/ 产物与门禁校验 | "
-            f"index.html {index_html_kb} KB · app.css {app_css_kb} KB · graph-data.js {graph_js_kb} KB · "
-            f"隐私泄漏 {privacy_leaks}"
+            f"\n[{site_status}] site/ 产物、常数联动与门禁校验 | "
+            f"index.html {index_html_kb} KB · app.css {app_css_kb} KB · analytics.js {analytics_js_kb} KB · "
+            f"graph-data.js {graph_js_kb} KB · constants.js {constants_js_kb} KB · 隐私泄漏 {privacy_leaks}"
         )
         for se in site_errors:
             print(f"  [ERROR] {se}")

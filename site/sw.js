@@ -1,9 +1,11 @@
-const CACHE_NAME = "formula-graph-pwa-v3";
+const CACHE_NAME = "formula-graph-pwa-v4";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
   "./assets/app.css",
+  "./assets/analytics.js",
   "./data/graph-data.js",
+  "./data/constants.js",
   "./manifest.webmanifest",
   "./icon.svg"
 ];

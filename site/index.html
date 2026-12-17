@@ -34,6 +34,9 @@
     <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
     <symbol id="icon-quote" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/></symbol>
     <symbol id="icon-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+    <symbol id="icon-chart" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></symbol>
+    <symbol id="icon-book" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
+    <symbol id="icon-file-md" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></symbol>
   </svg>
   <div class="app mode-desktop" id="appRoot" data-mobile-pane="canvas">
     <!-- 1. 结构化两层顶栏：第一行 品牌 + 智能模糊检索 + 视图工具；第二行 阶段分段标签 + 学科/分支/专题/类型筛选 -->
@@ -58,6 +61,7 @@
         <div class="device-controls">
           <button class="toggle-btn mobile-or-tablet-only" id="filterToggleBtn">筛选</button>
           <button class="toggle-btn desktop-or-tablet-only active" id="tabletDrawerBtn" title="收起右侧详情推导栏，横向全屏浏览图谱"><svg class="ui-icon"><use href="#icon-sidebar"/></svg>收起详情</button>
+          <button class="toggle-btn" id="glossaryToggleBtn" type="button" onclick="toggleGlossaryDrawer()" title="展开/收起数理符号与推导关系白话口径速查"><svg class="ui-icon"><use href="#icon-book"/></svg>口径速查</button>
           <button class="toggle-btn" id="themeToggleBtn" type="button" onclick="toggleTheme()" title="切换浅色 / 深色主题"><svg class="ui-icon"><use href="#icon-moon"/></svg>深色</button>
           <button class="toggle-btn" id="localAddBtn" onclick="openLocalEditorModal(null)" title="新增仅保存在本机的自定义公式或定理"><svg class="ui-icon"><use href="#icon-plus"/></svg>新增</button>
           <button class="toggle-btn" id="localWsBtn" onclick="openLocalWorkspaceModal()" title="管理本地修订、新增公式与 JSON 补丁包"><svg class="ui-icon"><use href="#icon-box"/></svg>工作区<span class="local-badge-cnt" id="localWsCnt" style="display:none">0</span></button>
@@ -116,6 +120,9 @@
       </div>
     </nav>
 
+    <!-- P1: 数理符号与推导关系口径速查折叠抽屉 -->
+    <section class="glossary-drawer" id="glossaryDrawer" aria-label="数理符号与推导关系口径速查"></section>
+
     <main class="workspace">
       <!-- 2. 主工作区左侧：公式推导画布占主要地位，支持聚焦关联 / 全局总览 / 卡片目录三视角协同 -->
       <section class="canvas-pane" id="canvasPane" data-view="focus">
@@ -125,6 +132,7 @@
               <button class="mode-switch-btn active" id="focusModeBtn" type="button"><svg class="ui-icon"><use href="#icon-focus"/></svg>聚焦关联</button>
               <button class="mode-switch-btn" id="globalModeBtn" type="button"><svg class="ui-icon"><use href="#icon-globe"/></svg>全局总览</button>
               <button class="mode-switch-btn" id="dirModeBtn" type="button"><svg class="ui-icon"><use href="#icon-grid"/></svg>卡片目录</button>
+              <button class="mode-switch-btn" id="analyticsModeBtn" type="button"><svg class="ui-icon"><use href="#icon-chart"/></svg>分析台</button>
             </div>
             <span class="view-badge" id="viewBadge">聚焦关联视图</span>
 
@@ -162,6 +170,7 @@
 
           <div class="right-controls">
             <button class="toggle-btn" id="pathToggleBtn" title="展开/收起任意两对象之间的最短推导路径查询"><svg class="ui-icon"><use href="#icon-route"/></svg>查路径</button>
+            <button class="toggle-btn" id="exportCsvBtn" type="button" onclick="exportFormulasCsv()" title="导出当前筛选范围内的公式台账 CSV（UTF-8 BOM）"><svg class="ui-icon"><use href="#icon-download"/></svg>导出台账</button>
             <button class="toggle-btn" id="shareViewBtn" title="复制当前动态视图的直达分享链接"><svg class="ui-icon"><use href="#icon-share"/></svg>分享视图</button>
             <div class="zoom-controls" id="zoomControls">
               <button class="zoom-btn" id="zoomOutBtn" title="缩小">−</button>
@@ -228,6 +237,8 @@
         <div class="dir-scroll" id="dirScroll">
           <div class="dir-grid" id="dirGrid"></div>
         </div>
+
+        <div class="analytics-scroll" id="analyticsScroll" aria-label="学段与学科覆盖分析台"></div>
 
         <div class="mobile-selected-pill" id="mobileSelectedPill">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">已选：<strong id="mobilePillTitle"></strong></span>
@@ -369,7 +380,20 @@
   <datalist id="localFormulaDatalist"></datalist>
   <div class="local-toast" id="localToast" aria-live="polite"></div>
 
+  <!-- P1: 物理常数与 SI 量纲三维联动弹窗 -->
+  <div class="modal-backdrop" id="constantDimModal" role="dialog" aria-modal="true" aria-labelledby="constantDimModalTitle">
+    <div class="modal-card" style="max-width:760px;">
+      <div class="modal-head">
+        <strong id="constantDimModalTitle">物理量纲与常数联动</strong>
+        <button class="mini-btn" type="button" onclick="closeConstantDimModal()">关闭</button>
+      </div>
+      <div class="modal-body" id="constantDimModalBody"></div>
+    </div>
+  </div>
+
   <script src="./data/graph-data.js"></script>
+  <script src="./data/constants.js"></script>
+  <script src="./assets/analytics.js"></script>
   <script>
     const PAYLOAD = window.FORMULA_GRAPH_DATA || { taxonomy: { stages: [], disciplines: [] }, graph: { formulas: [], derivations: [] } };
     const TAXONOMY = PAYLOAD.taxonomy;
@@ -1173,11 +1197,14 @@
       const isFocus = state.viewMode === "focus";
       const isGlobal = state.viewMode === "global";
       const isDir = state.viewMode === "directory";
+      const isAnalytics = state.viewMode === "analytics";
 
       document.getElementById("canvasPane").dataset.view = state.viewMode;
       document.getElementById("focusModeBtn").classList.toggle("active", isFocus);
       document.getElementById("globalModeBtn").classList.toggle("active", isGlobal);
       document.getElementById("dirModeBtn").classList.toggle("active", isDir);
+      const aBtn = document.getElementById("analyticsModeBtn");
+      if (aBtn) aBtn.classList.toggle("active", isAnalytics);
       document.getElementById("globalModeBtn").innerHTML = `${uiIcon("icon-globe")}全局总览（${coreIds.size}）`;
       document.getElementById("dirModeBtn").innerHTML = `${uiIcon("icon-grid")}卡片目录（${coreIds.size}）`;
 
@@ -1185,7 +1212,7 @@
       document.getElementById("densityField").style.display = isGlobal ? "inline-flex" : "none";
       document.getElementById("bridgeBtn").style.display = isGlobal ? "inline-flex" : "none";
       document.getElementById("dirSortField").style.display = isDir ? "inline-flex" : "none";
-      document.getElementById("zoomControls").style.display = isDir ? "none" : "inline-flex";
+      document.getElementById("zoomControls").style.display = (isDir || isAnalytics) ? "none" : "inline-flex";
 
       const hasFilter = state.stageFilter !== "all" || state.discFilter !== "all" ||
         state.branchFilter !== "all" || state.topicFilter !== "all" || state.kindFilter !== "all" || hasQ;
@@ -1462,7 +1489,9 @@
         endSel.value = poolIds.has(prevEnd) ? prevEnd : pathPool[pathPool.length - 1].id;
       }
 
-      if (isDir) {
+      if (isAnalytics) {
+        if (typeof window.__refreshAnalytics === "function") window.__refreshAnalytics();
+      } else if (isDir) {
         renderDirectoryView(matched);
       } else {
         if (autoFit) fitViewToCanvas();
@@ -1777,15 +1806,25 @@
           `).join("") + `</div>`;
         };
 
-        const varsRows = f.variables.map(v => `
+        const varsRows = f.variables.map(v => {
+          const hasLink = Boolean(v.dimension || v.si_unit || v.quantity_kind);
+          const qArg = `{dimension:'${escapeHTML(v.dimension || "")}',si_unit:'${escapeHTML(v.si_unit || "")}',quantity_kind:'${escapeHTML(v.quantity_kind || "")}'}`;
+          const dimCell = hasLink
+            ? `<button type="button" class="dim-link-btn" onclick="window.FormulaAnalytics && window.FormulaAnalytics.openConstantDim(${qArg})" title="点击查看关联物理常数与同量纲公式">${escapeHTML(v.dimension || "-")}</button>`
+            : `<code>-</code>`;
+          const unitCell = (v.si_unit && hasLink)
+            ? `<button type="button" class="dim-link-btn" onclick="window.FormulaAnalytics && window.FormulaAnalytics.openConstantDim(${qArg})" title="点击查看 SI 单位换算与同单位公式">${escapeHTML(v.si_unit)}</button>`
+            : `<strong>${escapeHTML(v.si_unit || "-")}</strong>`;
+          return `
           <tr>
             <td>${renderMathHTML(v.symbol)}</td>
-            <td>${v.name}</td>
-            <td><code>${v.quantity_kind || "-"}</code></td>
-            <td><code>${v.dimension || "-"}</code></td>
-            <td><strong>${v.si_unit || "-"}</strong></td>
+            <td>${escapeHTML(v.name)}</td>
+            <td><code>${escapeHTML(v.quantity_kind || "-")}</code></td>
+            <td>${dimCell}</td>
+            <td>${unitCell}</td>
           </tr>
-        `).join("");
+        `;
+        }).join("");
 
         const totalRelCnt = rel.upstream.length + rel.downstream.length + rel.equiv.length + rel.counter.length;
         const overviewPills = [
@@ -1814,6 +1853,7 @@
             <div class="meta-row" style="margin-top:8px;">
               <button class="mini-btn" onclick="copyFormulaLatex('${f.id}')" title="复制公式 LaTeX 源码">${uiIcon("icon-copy")}复制 LaTeX</button>
               <button class="mini-btn" onclick="copyFormulaCitation('${f.id}')" title="复制含名称、LaTeX、适用条件与出处的标准 Markdown 引用">${uiIcon("icon-quote")}复制标准引用</button>
+              <button class="mini-btn" onclick="exportDerivationLectureMd('${f.id}')" title="自动回溯前置依赖拓扑序，导出主题推导链 Markdown 讲义">${uiIcon("icon-file-md")}导出推导讲义 (.md)</button>
               <button class="mini-btn" onclick="openLocalEditorModal('${f.id}')">${uiIcon("icon-edit")}本地编辑</button>
               ${f._local_status === "modified" ? `<button class="mini-btn danger" onclick="restoreOfficialFormula('${f.id}')">↺ 还原官方版</button>` : ""}
               ${f._local_status === "custom" ? `<button class="mini-btn danger" onclick="deleteCustomLocalFormula('${f.id}')">🗑 删除本地对象</button>` : ""}
@@ -1837,7 +1877,7 @@
           ${f.worked_example ? `<div class="section-label">极简数值算例</div><div class="step-card" style="font-size:12.5px; color:var(--ink-secondary); margin-bottom:0;">${escapeHTML(f.worked_example)}</div>` : ""}
           ${f.applications && f.applications.length ? `<div class="section-label">典型应用场景</div><div class="meta-row">${f.applications.map(a => `<span class="chip">${escapeHTML(a)}</span>`).join("")}</div>` : ""}
 
-          <div class="section-label">全库直接关联对象（共 ${totalRelCnt} 条）</div>
+          <div class="section-label">全库直接关联对象（共 ${totalRelCnt} 条）<button type="button" class="help-pill-btn" onclick="toggleGlossaryDrawer()" title="查看 7 类对象与 8 类推导边白话口径速查">?</button></div>
           ${renderRelGroup(rel.upstream, "upstream", "前置依赖", "rel-sec-up")}
           ${renderRelGroup(rel.downstream, "downstream", "直接衍生", "rel-sec-down")}
           ${renderRelGroup(rel.equiv, "equiv", "等价/对偶", "rel-sec-equiv")}
@@ -2208,6 +2248,14 @@
         state.viewMode = "directory";
         generateDynamicView(false, { keepSelected: true });
       };
+      const analyticsBtn = document.getElementById("analyticsModeBtn");
+      if (analyticsBtn) {
+        analyticsBtn.onclick = () => {
+          if (state.viewMode === "analytics") return;
+          state.viewMode = "analytics";
+          generateDynamicView(false, { keepSelected: true });
+        };
+      }
       document.getElementById("dirSortSelect").onchange = (e) => {
         state.dirSort = e.target.value;
         renderDirectoryView(currentView.matchedFormulas);
@@ -2517,7 +2565,8 @@
     renderDrawer = () => { _baseRenderDrawer(); updateMobileSelectedPill(); syncStateToURL(); };
 
     window.__katexReady = () => {
-      if (state.viewMode === "directory") renderDirectoryView(currentView.matchedFormulas);
+      if (state.viewMode === "analytics" && typeof window.__refreshAnalytics === "function") window.__refreshAnalytics();
+      else if (state.viewMode === "directory") renderDirectoryView(currentView.matchedFormulas);
       else renderGraph();
       renderDrawer();
     };
@@ -3188,7 +3237,7 @@
     async function initLocalWorkspace() {
       const fileInp = document.getElementById("localPatchFileInput");
       if (fileInp) fileInp.addEventListener("change", handleImportLocalPatchFile);
-      ["localWorkspaceModal", "localEditorModal"].forEach(mid => {
+      ["localWorkspaceModal", "localEditorModal", "constantDimModal"].forEach(mid => {
         const m = document.getElementById(mid);
         if (m) m.addEventListener("click", (e) => { if (e.target === m) m.classList.remove("open"); });
       });
@@ -3475,6 +3524,45 @@
           panMoved = false;
         }
       }, { passive: true });
+    }
+
+    // ==================== P1: 分析台、常数联动、口径速查与讲义/台账导出桥接 ====================
+    function getAnalyticsContext() {
+      return {
+        formulas: MASTER_GRAPH.formulas,
+        matchedFormulas: (currentView && currentView.matchedFormulas) || MASTER_GRAPH.formulas,
+        derivations: MASTER_GRAPH.derivations,
+        taxonomy: TAXONOMY,
+        formulaById,
+        derivById,
+        selectedFormulaId: state.selectedFormulaId,
+        renderMathHTML,
+        escapeHTML,
+        jumpToFormula,
+        selectDerivation,
+        showLocalToast,
+        stageLabels: STAGE_LABELS,
+        nodeKindLabels: NODE_KIND_LABELS,
+        relationLabels: RELATION_LABELS
+      };
+    }
+    window.__refreshAnalytics = () => {
+      if (window.FormulaAnalytics) window.FormulaAnalytics.renderAnalyticsView(getAnalyticsContext());
+    };
+    window.__openConstantDim = (query) => {
+      if (window.FormulaAnalytics) window.FormulaAnalytics.openConstantDimModal(query, getAnalyticsContext());
+    };
+    function closeConstantDimModal() {
+      if (window.FormulaAnalytics) window.FormulaAnalytics.closeConstantDimModal();
+    }
+    function toggleGlossaryDrawer(forceState) {
+      if (window.FormulaAnalytics) window.FormulaAnalytics.toggleGlossaryDrawer(forceState);
+    }
+    function exportDerivationLectureMd(fid) {
+      if (window.FormulaAnalytics) window.FormulaAnalytics.exportDerivationLectureMd(fid, getAnalyticsContext());
+    }
+    function exportFormulasCsv() {
+      if (window.FormulaAnalytics) window.FormulaAnalytics.exportFormulasCsv(getAnalyticsContext());
     }
 
     initTheme();
