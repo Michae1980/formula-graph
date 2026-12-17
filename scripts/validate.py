@@ -375,9 +375,11 @@ def main() -> int:
             "icon-512.png",
             "assets/app.css",
             "assets/analytics.js",
-            "data/graph-data.js",
+            "assets/search_loader.js",
+            "data/index.js",
+            "data/idx/meta.js",
             "data/constants.js",
-        ]
+        ] + [f"data/idx/b{i}.js" for i in range(16)]
         site_errors: list[str] = []
         for rel_f in req_site_files:
             if not (site_dir / rel_f).exists():
@@ -445,54 +447,78 @@ def main() -> int:
                     if to_id in from_ids:
                         site_errors.append(f"对称关系边存在自环: {d.get('id')}")
 
+        shards_dir = site_dir / "data" / "shards"
+        shard_files = sorted(shards_dir.glob("*.js")) if shards_dir.exists() else []
+        if not shard_files:
+            site_errors.append("缺少分片目录或分片文件: site/data/shards/*.js")
+
+        privacy_targets = [
+            site_dir / f for f in (
+                "index.html", "assets/app.css", "assets/analytics.js", "assets/search_loader.js",
+                "manifest.webmanifest", "sw.js", "data/index.js", "data/idx/meta.js", "data/constants.js"
+            )
+        ] + shard_files + [site_dir / "data" / "idx" / f"b{i}.js" for i in range(16)]
         privacy_leaks = 0
-        for rel_f in ("index.html", "assets/app.css", "assets/analytics.js", "manifest.webmanifest", "sw.js", "data/graph-data.js", "data/constants.js"):
-            p = site_dir / rel_f
+        for p in privacy_targets:
             if p.exists():
                 hits = local_path_re.findall(p.read_text(encoding="utf-8"))
                 if hits:
                     privacy_leaks += len(hits)
-                    site_errors.append(f"隐私红线违规: site/{rel_f} 含本机路径 {hits[:2]}")
+                    site_errors.append(f"隐私红线违规: {p.relative_to(repo_root)} 含本机路径 {hits[:2]}")
 
-        graph_js = site_dir / "data" / "graph-data.js"
+        index_js = site_dir / "data" / "index.js"
         constants_js = site_dir / "data" / "constants.js"
         app_css = site_dir / "assets" / "app.css"
         analytics_js = site_dir / "assets" / "analytics.js"
+        search_loader_js = site_dir / "assets" / "search_loader.js"
         index_html = site_dir / "index.html"
-        graph_js_kb = round(graph_js.stat().st_size / 1024, 1) if graph_js.exists() else 0.0
+        index_js_kb = round(index_js.stat().st_size / 1024, 1) if index_js.exists() else 0.0
         constants_js_kb = round(constants_js.stat().st_size / 1024, 1) if constants_js.exists() else 0.0
         app_css_kb = round(app_css.stat().st_size / 1024, 1) if app_css.exists() else 0.0
         analytics_js_kb = round(analytics_js.stat().st_size / 1024, 1) if analytics_js.exists() else 0.0
+        search_loader_kb = round(search_loader_js.stat().st_size / 1024, 1) if search_loader_js.exists() else 0.0
         index_html_kb = round(index_html.stat().st_size / 1024, 1) if index_html.exists() else 0.0
+        max_shard_kb = round(max((sf.stat().st_size / 1024 for sf in shard_files), default=0.0), 1)
+        graph_js_kb = index_js_kb
 
-        # 体积预算检查
+        # P2 体积预算检查（单分片 <= 500 KB）
         if index_html_kb > 300.0:
             site_errors.append(f"体积超预算: site/index.html ({index_html_kb} KB > 300 KB)")
         if app_css_kb > 80.0:
             site_errors.append(f"体积超预算: site/assets/app.css ({app_css_kb} KB > 80 KB)")
         if analytics_js_kb > 120.0:
             site_errors.append(f"体积超预算: site/assets/analytics.js ({analytics_js_kb} KB > 120 KB)")
-        if graph_js_kb > 600.0:
-            site_errors.append(f"体积超预算: site/data/graph-data.js ({graph_js_kb} KB > 600 KB)")
+        if search_loader_kb > 50.0:
+            site_errors.append(f"体积超预算: site/assets/search_loader.js ({search_loader_kb} KB > 50 KB)")
+        if index_js_kb > 250.0:
+            site_errors.append(f"体积超预算: site/data/index.js ({index_js_kb} KB > 250 KB)")
         if constants_js_kb > 80.0:
             site_errors.append(f"体积超预算: site/data/constants.js ({constants_js_kb} KB > 80 KB)")
+        for sf in shard_files:
+            sf_kb = round(sf.stat().st_size / 1024, 1)
+            if sf_kb > 500.0:
+                site_errors.append(f"分片体积超预算: site/data/shards/{sf.name} ({sf_kb} KB > 500 KB)")
 
-        # 离线红线：site/index.html 与 site/assets/analytics.js 零 fetch(
+        # 离线红线：site/index.html、analytics.js 与 search_loader.js 零 fetch(
         html_text = index_html.read_text(encoding="utf-8") if index_html.exists() else ""
         if re.search(r"\bfetch\s*\(", html_text):
             site_errors.append("离线红线违规: site/index.html 存在 fetch() 调用")
         if analytics_js.exists() and re.search(r"\bfetch\s*\(", analytics_js.read_text(encoding="utf-8")):
             site_errors.append("离线红线违规: site/assets/analytics.js 存在 fetch() 调用")
+        if search_loader_js.exists() and re.search(r"\bfetch\s*\(", search_loader_js.read_text(encoding="utf-8")):
+            site_errors.append("离线红线违规: site/assets/search_loader.js 存在 fetch() 调用")
 
-        # Node 语法检查（graph-data.js、constants.js、analytics.js、sw.js 与 index.html 内联 <script>）
+        # Node 语法检查（覆盖 index.js、分片、16 桶 VLQ、constants.js、analytics.js、search_loader.js、sw.js 与内联脚本）
         node_bin = shutil.which("node")
         if node_bin:
-            for js_rel in ("data/graph-data.js", "data/constants.js", "assets/analytics.js", "sw.js"):
-                js_path = site_dir / js_rel
+            js_to_check = [
+                site_dir / r for r in ("data/index.js", "data/idx/meta.js", "data/constants.js", "assets/analytics.js", "assets/search_loader.js", "sw.js")
+            ] + shard_files + [site_dir / "data" / "idx" / f"b{i}.js" for i in range(16)]
+            for js_path in js_to_check:
                 if js_path.exists():
                     proc = subprocess.run([node_bin, "--check", str(js_path)], capture_output=True, text=True)
                     if proc.returncode != 0:
-                        site_errors.append(f"JS 语法校验失败 site/{js_rel}: {proc.stderr.strip()[:200]}")
+                        site_errors.append(f"JS 语法校验失败 {js_path.relative_to(repo_root)}: {proc.stderr.strip()[:200]}")
             inline_scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)</script>", html_text, flags=re.IGNORECASE)
             for idx_s, code in enumerate(inline_scripts, 1):
                 if not code.strip():
@@ -511,7 +537,7 @@ def main() -> int:
         print(
             f"\n[{site_status}] site/ 产物、常数联动与门禁校验 | "
             f"index.html {index_html_kb} KB · app.css {app_css_kb} KB · analytics.js {analytics_js_kb} KB · "
-            f"graph-data.js {graph_js_kb} KB · constants.js {constants_js_kb} KB · 隐私泄漏 {privacy_leaks}"
+            f"index.js {index_js_kb} KB · {len(shard_files)}分片(max {max_shard_kb} KB) · 16桶VLQ · constants.js {constants_js_kb} KB · 隐私泄漏 {privacy_leaks}"
         )
         for se in site_errors:
             print(f"  [ERROR] {se}")

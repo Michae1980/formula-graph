@@ -834,7 +834,205 @@ def main() -> int:
     html_path = repo_root / "prototype" / "index.html"
     tpl = tpl_path.read_text(encoding="utf-8")
 
-    # 参照 finlex-site 架构：将图谱与分类数据剥离为独立 JS 数据文件（零 CORS，支持 file:// 双击与 PWA 独立缓存）
+    # ==================== P2: 骨架索引 + 学科/学段分片 + 16 桶 Base64-VLQ 压缩倒排索引 ====================
+    import re
+    import shutil
+    from collections import defaultdict
+
+    VLQ_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+    def fnv1a32(text: str) -> int:
+        h = 0x811C9DC5
+        for b in text.encode("utf-8"):
+            h ^= b
+            h = (h * 0x01000193) & 0xFFFFFFFF
+        return h
+
+    def encode_vlq_delta(doc_ids: list[int]) -> str:
+        out_chars: list[str] = []
+        prev = 0
+        for did in sorted(set(doc_ids)):
+            delta = did - prev
+            prev = did
+            while True:
+                digit = delta & 31
+                delta >>= 5
+                if delta > 0:
+                    digit |= 32
+                out_chars.append(VLQ_ALPHABET[digit])
+                if delta == 0:
+                    break
+        return "".join(out_chars)
+
+    def tokenize_text(text: str) -> set[str]:
+        s = (text or "").lower()
+        tokens: set[str] = set()
+        for w in re.findall(r"[a-z0-9_]{2,}", s):
+            tokens.add(w)
+        for run in re.findall(r"[一-鿿]+", s):
+            if len(run) == 1:
+                tokens.add(run)
+            else:
+                for i in range(len(run) - 1):
+                    tokens.add(run[i:i + 2])
+        return tokens
+
+    # 1. 分配学科×学段分片 ID 与稳定 doc_idx，构造轻量骨架 + 分片正文
+    shard_formulas: dict[str, dict[str, dict]] = defaultdict(dict)
+    shard_derivs: dict[str, dict[str, dict]] = defaultdict(dict)
+    skeleton_formulas: list[dict] = []
+    skeleton_derivs: list[dict] = []
+    formula_shard_map: dict[str, str] = {}
+    formula_doc_idx: dict[str, int] = {}
+    doc_index: list[str] = []
+    inverted_raw: dict[str, list[int]] = defaultdict(list)
+
+    for idx_f, f in enumerate(master_formulas):
+        tax = f.get("taxonomy", {})
+        prim_disc = (tax.get("disciplines") or ["mathematics"])[0]
+        prim_stage = (tax.get("education_stages") or ["undergraduate"])[0]
+        shard_id = f"{prim_disc}_{prim_stage}"
+        formula_shard_map[f["id"]] = shard_id
+        formula_doc_idx[f["id"]] = idx_f
+        doc_index.append(f["id"])
+
+        skeleton_formulas.append({
+            "id": f["id"],
+            "node_kind": f.get("node_kind", "formula"),
+            "name": f["name"],
+            "aliases": f.get("aliases", []),
+            "latex": f.get("latex", ""),
+            "statement": "",
+            "taxonomy": tax,
+            "conditions": [],
+            "review": {},
+            "variables": [],
+            "shard_id": shard_id,
+            "doc_idx": idx_f,
+        })
+        shard_formulas[shard_id][f["id"]] = {
+            "statement": f.get("statement", ""),
+            "conditions": f.get("conditions", []),
+            "review": f.get("review", {}),
+            "variables": f.get("variables", []),
+            "intuition": f.get("intuition", ""),
+            "worked_example": f.get("worked_example", ""),
+            "applications": f.get("applications", []),
+        }
+
+        # 索引公式全量文本（含变量、单位、量纲、条件、直觉与算例）
+        var_blob = " ".join(
+            f"{v.get('symbol','')} {v.get('name','')} {v.get('quantity_kind','')} {v.get('dimension','')} {v.get('si_unit','')}"
+            for v in f.get("variables", [])
+        )
+        full_text = " ".join([
+            f["id"], f["name"], " ".join(f.get("aliases", [])),
+            f.get("statement", ""), f.get("intuition", ""), f.get("worked_example", ""),
+            " ".join(f.get("conditions", [])), " ".join(f.get("applications", [])),
+            var_blob,
+        ])
+        for tok in tokenize_text(full_text):
+            inverted_raw[tok].append(idx_f)
+
+    for d in master_derivations:
+        to_id = d.get("to_formula_id", "")
+        shard_id = formula_shard_map.get(to_id, "mathematics_undergraduate")
+        lvls = d.get("levels") or {}
+        l1 = lvls.get("L1_summary", "")
+        skeleton_derivs.append({
+            "id": d["id"],
+            "from_formula_ids": d.get("from_formula_ids", []),
+            "to_formula_id": to_id,
+            "relation_type": d.get("relation_type", "derives_to"),
+            "dependency_site": d.get("dependency_site", "proof_level"),
+            "bidirectional": d.get("bidirectional", False),
+            "levels": {"L1_summary": "", "L2_standard": [], "L3_detailed": []},
+            "shard_id": shard_id,
+        })
+        shard_derivs[shard_id][d["id"]] = {
+            "levels": lvls,
+            "inference_rules": d.get("inference_rules", []),
+        }
+        # 将推导 L1/L2/L3 文本一并索引到目标公式的 doc_idx，使倒排检索能命中深层证明词
+        if to_id in formula_doc_idx:
+            steps_blob = " ".join(
+                f"{st.get('note','')} {st.get('pitfall','')}"
+                for k in ("L2_standard", "L3_detailed")
+                for st in (lvls.get(k) or [])
+            )
+            for tok in tokenize_text(f"{l1} {steps_blob}"):
+                inverted_raw[tok].append(formula_doc_idx[to_id])
+
+    # 2. 序列化分片与 16 桶 VLQ 倒排索引
+    shard_js_map: dict[str, str] = {}
+    shard_manifest: list[dict] = []
+    for sid in sorted(set(list(shard_formulas.keys()) + list(shard_derivs.keys()))):
+        s_payload = {"formulas": shard_formulas[sid], "derivations": shard_derivs[sid]}
+        s_js = (
+            f"// Auto-generated shard {sid} — DO NOT EDIT\n"
+            f"window.__FG_REGISTER_SHARD({json.dumps(sid)}, "
+            + json.dumps(s_payload, ensure_ascii=False, separators=(",", ":"))
+            + ");\n"
+        )
+        shard_js_map[sid] = s_js
+        shard_manifest.append({
+            "id": sid,
+            "formula_count": len(shard_formulas[sid]),
+            "derivation_count": len(shard_derivs[sid]),
+            "size_kb": round(len(s_js.encode("utf-8")) / 1024, 1),
+        })
+
+    buckets: list[dict[str, str]] = [{} for _ in range(16)]
+    for tok, dids in sorted(inverted_raw.items()):
+        b_id = fnv1a32(tok) % 16
+        buckets[b_id][tok] = encode_vlq_delta(dids)
+
+    bucket_js_map: dict[int, str] = {}
+    bucket_sizes: list[float] = []
+    for b_id in range(16):
+        b_js = (
+            f"// Auto-generated VLQ inverted index bucket {b_id} — DO NOT EDIT\n"
+            f"window.__FG_REGISTER_IDX_BUCKET({b_id}, "
+            + json.dumps(buckets[b_id], ensure_ascii=False, separators=(",", ":"))
+            + ");\n"
+        )
+        bucket_js_map[b_id] = b_js
+        bucket_sizes.append(round(len(b_js.encode("utf-8")) / 1024, 1))
+
+    idx_meta_obj = {
+        "encoding": "vlq-delta-v1",
+        "hash": "fnv1a32",
+        "buckets": 16,
+        "total_terms": len(inverted_raw),
+        "total_docs": len(doc_index),
+        "bucket_sizes_kb": bucket_sizes,
+    }
+    idx_meta_js = (
+        "// Auto-generated VLQ index metadata — DO NOT EDIT\n"
+        "window.FORMULA_IDX_META = "
+        + json.dumps(idx_meta_obj, ensure_ascii=False, separators=(",", ":"))
+        + ";\n"
+    )
+
+    index_payload = {
+        "taxonomy": taxonomy_obj,
+        "graph": {
+            "schema_version": master_graph["schema_version"],
+            "metadata": master_graph["metadata"],
+            "formulas": skeleton_formulas,
+            "derivations": skeleton_derivs,
+        },
+        "doc_index": doc_index,
+        "shard_manifest": shard_manifest,
+    }
+    index_js = (
+        "// Auto-generated lightweight skeleton index by scripts/build_secondary_unified.py — DO NOT EDIT\n"
+        "window.FORMULA_GRAPH_INDEX = "
+        + json.dumps(index_payload, ensure_ascii=False, separators=(",", ":"))
+        + ";\n"
+    )
+
+    # 兼容保留单片 graph-data.js（供外部工具或回退查阅）
     data_payload = {"taxonomy": taxonomy_obj, "graph": master_graph}
     data_js = (
         "// Auto-generated by scripts/build_secondary_unified.py — DO NOT EDIT\n"
@@ -843,11 +1041,6 @@ def main() -> int:
         + ";\n"
     )
 
-    proto_data_dir = repo_root / "prototype" / "data"
-    proto_data_dir.mkdir(exist_ok=True)
-    (proto_data_dir / "graph-data.js").write_text(data_js, encoding="utf-8")
-
-    # 同步编译物理常数与 SI 量纲速查子库为离线 JS（零 fetch）
     constants_path = repo_root / "data" / "constants.json"
     constants_obj = json.loads(constants_path.read_text(encoding="utf-8"))
     constants_js = (
@@ -856,29 +1049,41 @@ def main() -> int:
         + json.dumps(constants_obj, ensure_ascii=False, separators=(",", ":"))
         + ";\n"
     )
-    (proto_data_dir / "constants.js").write_text(constants_js, encoding="utf-8")
-    html_path.write_text(tpl, encoding="utf-8")
 
-    import shutil
     app_css_src = repo_root / "prototype" / "app.css"
     analytics_js_src = repo_root / "prototype" / "analytics.js"
-    proto_assets_dir = repo_root / "prototype" / "assets"
-    proto_assets_dir.mkdir(exist_ok=True)
-    shutil.copy2(app_css_src, proto_assets_dir / "app.css")
-    shutil.copy2(analytics_js_src, proto_assets_dir / "analytics.js")
+    search_loader_src = repo_root / "prototype" / "search_loader.js"
 
-    # 同步生成可直接部署至 GitHub Pages / Cloudflare Pages 的独立静态网站 + PWA 目录（site/）
+    def write_target_tree(target_root: Path) -> None:
+        target_root.mkdir(exist_ok=True)
+        d_dir = target_root / "data"
+        d_dir.mkdir(exist_ok=True)
+        shards_dir = d_dir / "shards"
+        shards_dir.mkdir(exist_ok=True)
+        for old_s in shards_dir.glob("*.js"):
+            old_s.unlink()
+        idx_dir = d_dir / "idx"
+        idx_dir.mkdir(exist_ok=True)
+        a_dir = target_root / "assets"
+        a_dir.mkdir(exist_ok=True)
+
+        (d_dir / "index.js").write_text(index_js, encoding="utf-8")
+        (d_dir / "graph-data.js").write_text(data_js, encoding="utf-8")
+        (d_dir / "constants.js").write_text(constants_js, encoding="utf-8")
+        for sid, s_js in shard_js_map.items():
+            (shards_dir / f"{sid}.js").write_text(s_js, encoding="utf-8")
+        (idx_dir / "meta.js").write_text(idx_meta_js, encoding="utf-8")
+        for b_id, b_js in bucket_js_map.items():
+            (idx_dir / f"b{b_id}.js").write_text(b_js, encoding="utf-8")
+
+        (target_root / "index.html").write_text(tpl, encoding="utf-8")
+        shutil.copy2(app_css_src, a_dir / "app.css")
+        shutil.copy2(analytics_js_src, a_dir / "analytics.js")
+        shutil.copy2(search_loader_src, a_dir / "search_loader.js")
+
+    write_target_tree(repo_root / "prototype")
     site_dir = repo_root / "site"
-    site_dir.mkdir(exist_ok=True)
-    site_data_dir = site_dir / "data"
-    site_data_dir.mkdir(exist_ok=True)
-    site_assets_dir = site_dir / "assets"
-    site_assets_dir.mkdir(exist_ok=True)
-    (site_data_dir / "graph-data.js").write_text(data_js, encoding="utf-8")
-    (site_data_dir / "constants.js").write_text(constants_js, encoding="utf-8")
-    (site_dir / "index.html").write_text(tpl, encoding="utf-8")
-    shutil.copy2(app_css_src, site_assets_dir / "app.css")
-    shutil.copy2(analytics_js_src, site_assets_dir / "analytics.js")
+    write_target_tree(site_dir)
     (site_dir / ".nojekyll").write_text("", encoding="utf-8")
     pwa_dir = repo_root / "prototype" / "pwa"
     for asset_name in ("manifest.webmanifest", "sw.js", "icon.svg", "icon-192.png", "icon-512.png"):
@@ -886,13 +1091,16 @@ def main() -> int:
 
     html_kb = len(tpl.encode("utf-8")) / 1024
     css_kb = app_css_src.stat().st_size / 1024
+    loader_kb = search_loader_src.stat().st_size / 1024
     analytics_kb = analytics_js_src.stat().st_size / 1024
-    data_kb = len(data_js.encode("utf-8")) / 1024
+    index_kb = len(index_js.encode("utf-8")) / 1024
+    max_shard_kb = max((s["size_kb"] for s in shard_manifest), default=0.0)
     const_kb = len(constants_js.encode("utf-8")) / 1024
     print(
-        f"OK: {len(master_formulas)} 对象全部完成多级分类映射，已生成代码/样式/分析台/常数子库分离站点 "
-        f"(index.html {html_kb:.1f} KB + app.css {css_kb:.1f} KB + analytics.js {analytics_kb:.1f} KB + "
-        f"graph-data.js {data_kb:.1f} KB + constants.js {const_kb:.1f} KB)。"
+        f"OK: {len(master_formulas)} 对象已生成 P2 骨架+分片+16桶VLQ站点 "
+        f"(index.html {html_kb:.1f} KB · app.css {css_kb:.1f} KB · search_loader.js {loader_kb:.1f} KB · "
+        f"analytics.js {analytics_kb:.1f} KB · data/index.js {index_kb:.1f} KB · "
+        f"{len(shard_manifest)} 分片[最大 {max_shard_kb:.1f} KB] · 16 桶 VLQ[{len(inverted_raw)} 词条] · constants.js {const_kb:.1f} KB)。"
     )
     return 0
 

@@ -391,11 +391,13 @@
     </div>
   </div>
 
-  <script src="./data/graph-data.js"></script>
+  <script src="./data/index.js"></script>
+  <script src="./data/idx/meta.js"></script>
   <script src="./data/constants.js"></script>
+  <script src="./assets/search_loader.js"></script>
   <script src="./assets/analytics.js"></script>
   <script>
-    const PAYLOAD = window.FORMULA_GRAPH_DATA || { taxonomy: { stages: [], disciplines: [] }, graph: { formulas: [], derivations: [] } };
+    const PAYLOAD = window.FORMULA_GRAPH_INDEX || window.FORMULA_GRAPH_DATA || { taxonomy: { stages: [], disciplines: [] }, graph: { formulas: [], derivations: [] }, doc_index: [], shard_manifest: [] };
     const TAXONOMY = PAYLOAD.taxonomy;
     const MASTER_GRAPH = PAYLOAD.graph;
     const NODE_W = 286;
@@ -722,6 +724,17 @@
         }
       });
 
+      const vlqRes = (window.FormulaSearchLoader && typeof window.FormulaSearchLoader.searchLoadedBucketsSync === "function")
+        ? window.FormulaSearchLoader.searchLoadedBucketsSync(q)
+        : { scores: {}, missingBuckets: [] };
+      if (vlqRes.missingBuckets && vlqRes.missingBuckets.length && window.FormulaSearchLoader) {
+        window.FormulaSearchLoader.queryVlqBuckets(q, () => {
+          const inp = document.getElementById("searchInput");
+          if (inp && inp.value.trim() === q) renderSearchSuggestions(q);
+        });
+      }
+      const vlqScores = vlqRes.scores || {};
+
       const scorePool = (pool) => {
         const out = [];
         for (let i = 0; i < pool.length; i++) {
@@ -731,6 +744,11 @@
           let score = 0;
           let reason = "";
           let reasonCls = "";
+          if (vlqScores[f.id]) {
+            score += Math.min(36, 14 + vlqScores[f.id] * 6);
+            reason = "倒排正文命中";
+            reasonCls = "body";
+          }
 
           const titleMask = getMatchMask(f._titleSearch, parsed.groups);
           const fullMask = getMatchMask(f._fullSearch, parsed.groups);
@@ -3546,7 +3564,33 @@
         relationLabels: RELATION_LABELS
       };
     }
+    function ensureSelectedShardForDrawer() {
+      if (!window.FormulaSearchLoader) return;
+      const f = formulaById[state.selectedFormulaId];
+      if (f && f.shard_id && !f._shardLoaded) {
+        window.FormulaSearchLoader.ensureShardLoaded(f.shard_id, () => {
+          if (state.selectedFormulaId === f.id) renderDrawer();
+        });
+      }
+      const d = derivById[state.selectedDerivId];
+      if (d && d.shard_id && !d._shardLoaded) {
+        window.FormulaSearchLoader.ensureShardLoaded(d.shard_id, () => {
+          if (state.selectedDerivId === d.id) renderDrawer();
+        });
+      }
+    }
+    const _p2PrevRenderDrawer = renderDrawer;
+    renderDrawer = () => {
+      ensureSelectedShardForDrawer();
+      _p2PrevRenderDrawer();
+    };
+
     window.__refreshAnalytics = () => {
+      if (window.FormulaSearchLoader) {
+        window.FormulaSearchLoader.ensureAllShardsLoaded(() => {
+          if (window.FormulaAnalytics) window.FormulaAnalytics.renderAnalyticsView(getAnalyticsContext());
+        });
+      }
       if (window.FormulaAnalytics) window.FormulaAnalytics.renderAnalyticsView(getAnalyticsContext());
     };
     window.__openConstantDim = (query) => {
@@ -3559,10 +3603,31 @@
       if (window.FormulaAnalytics) window.FormulaAnalytics.toggleGlossaryDrawer(forceState);
     }
     function exportDerivationLectureMd(fid) {
-      if (window.FormulaAnalytics) window.FormulaAnalytics.exportDerivationLectureMd(fid, getAnalyticsContext());
+      if (window.FormulaSearchLoader) {
+        window.FormulaSearchLoader.ensureAllShardsLoaded(() => {
+          if (window.FormulaAnalytics) window.FormulaAnalytics.exportDerivationLectureMd(fid, getAnalyticsContext());
+        });
+      } else if (window.FormulaAnalytics) {
+        window.FormulaAnalytics.exportDerivationLectureMd(fid, getAnalyticsContext());
+      }
     }
     function exportFormulasCsv() {
-      if (window.FormulaAnalytics) window.FormulaAnalytics.exportFormulasCsv(getAnalyticsContext());
+      if (window.FormulaSearchLoader) {
+        window.FormulaSearchLoader.ensureAllShardsLoaded(() => {
+          if (window.FormulaAnalytics) window.FormulaAnalytics.exportFormulasCsv(getAnalyticsContext());
+        });
+      } else if (window.FormulaAnalytics) {
+        window.FormulaAnalytics.exportFormulasCsv(getAnalyticsContext());
+      }
+    }
+
+    if (window.FormulaSearchLoader) {
+      window.FormulaSearchLoader.bindGraph({
+        formulaById,
+        derivById,
+        docIndex: PAYLOAD.doc_index || [],
+        shardManifest: PAYLOAD.shard_manifest || []
+      });
     }
 
     initTheme();
