@@ -8,5 +8,6 @@ __pycache__/
 .env
 .env.local
 
-# Local AI handoff summary (do not push to GitHub)
+# Local AI handoff summary & project planning docs (do not push to GitHub)
 AI_HANDOFF.md
+project-docs/

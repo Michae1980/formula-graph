@@ -357,9 +357,13 @@ def main() -> int:
             print(f"  [ERROR] 推导 ID 跨包冲突: {did} -> {owners}")
             total_errors += 1
 
-    # 构建产物（site/ PWA 与隐私路径泄漏）校验
+    # 构建产物（site/ PWA、体积预算、零 fetch 与语法检查、隐私路径泄漏）校验
     site_dir = repo_root / "site"
     if site_dir.exists():
+        import shutil
+        import subprocess
+        import tempfile
+
         local_path_re = re.compile(r"(/Users/[^\s\"'<>]+|[A-Za-z]:\\Users\\[^\s\"'<>]+)")
         req_site_files = [
             "index.html",
@@ -369,6 +373,7 @@ def main() -> int:
             "icon.svg",
             "icon-192.png",
             "icon-512.png",
+            "assets/app.css",
             "data/graph-data.js",
         ]
         site_errors: list[str] = []
@@ -387,7 +392,7 @@ def main() -> int:
                 site_errors.append(f"site/manifest.webmanifest 解析失败: {exc}")
 
         privacy_leaks = 0
-        for rel_f in ("index.html", "manifest.webmanifest", "sw.js", "data/graph-data.js"):
+        for rel_f in ("index.html", "assets/app.css", "manifest.webmanifest", "sw.js", "data/graph-data.js"):
             p = site_dir / rel_f
             if p.exists():
                 hits = local_path_re.findall(p.read_text(encoding="utf-8"))
@@ -396,12 +401,52 @@ def main() -> int:
                     site_errors.append(f"隐私红线违规: site/{rel_f} 含本机路径 {hits[:2]}")
 
         graph_js = site_dir / "data" / "graph-data.js"
+        app_css = site_dir / "assets" / "app.css"
+        index_html = site_dir / "index.html"
         graph_js_kb = round(graph_js.stat().st_size / 1024, 1) if graph_js.exists() else 0.0
-        index_html_kb = round((site_dir / "index.html").stat().st_size / 1024, 1) if (site_dir / "index.html").exists() else 0.0
+        app_css_kb = round(app_css.stat().st_size / 1024, 1) if app_css.exists() else 0.0
+        index_html_kb = round(index_html.stat().st_size / 1024, 1) if index_html.exists() else 0.0
+
+        # 体积预算检查
+        if index_html_kb > 300.0:
+            site_errors.append(f"体积超预算: site/index.html ({index_html_kb} KB > 300 KB)")
+        if app_css_kb > 80.0:
+            site_errors.append(f"体积超预算: site/assets/app.css ({app_css_kb} KB > 80 KB)")
+        if graph_js_kb > 600.0:
+            site_errors.append(f"体积超预算: site/data/graph-data.js ({graph_js_kb} KB > 600 KB)")
+
+        # 离线红线：site/index.html 零 fetch(
+        html_text = index_html.read_text(encoding="utf-8") if index_html.exists() else ""
+        if re.search(r"\bfetch\s*\(", html_text):
+            site_errors.append("离线红线违规: site/index.html 存在 fetch() 调用")
+
+        # Node 语法检查（graph-data.js、sw.js 与 index.html 内联 <script>）
+        node_bin = shutil.which("node")
+        if node_bin:
+            for js_rel in ("data/graph-data.js", "sw.js"):
+                js_path = site_dir / js_rel
+                if js_path.exists():
+                    proc = subprocess.run([node_bin, "--check", str(js_path)], capture_output=True, text=True)
+                    if proc.returncode != 0:
+                        site_errors.append(f"JS 语法校验失败 site/{js_rel}: {proc.stderr.strip()[:200]}")
+            inline_scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)</script>", html_text, flags=re.IGNORECASE)
+            for idx_s, code in enumerate(inline_scripts, 1):
+                if not code.strip():
+                    continue
+                with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+                    tf.write(code)
+                    tmp_path = Path(tf.name)
+                try:
+                    proc = subprocess.run([node_bin, "--check", str(tmp_path)], capture_output=True, text=True)
+                    if proc.returncode != 0:
+                        site_errors.append(f"内联脚本 #{idx_s} 语法校验失败: {proc.stderr.strip()[:200]}")
+                finally:
+                    tmp_path.unlink(missing_ok=True)
+
         site_status = "PASS" if not site_errors else "FAIL"
         print(
-            f"\n[{site_status}] site/ 产物与隐私校验 | "
-            f"index.html {index_html_kb} KB · graph-data.js {graph_js_kb} KB · "
+            f"\n[{site_status}] site/ 产物与门禁校验 | "
+            f"index.html {index_html_kb} KB · app.css {app_css_kb} KB · graph-data.js {graph_js_kb} KB · "
             f"隐私泄漏 {privacy_leaks}"
         )
         for se in site_errors:
