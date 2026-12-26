@@ -374,6 +374,9 @@ def main() -> int:
             "icon-192.png",
             "icon-512.png",
             "assets/app.css",
+            "assets/bg-light.webp",
+            "assets/bg-dark.webp",
+            "assets/brand-mark.png",
             "assets/analytics.js",
             "assets/search_loader.js",
             "data/index.js",
@@ -533,9 +536,37 @@ def main() -> int:
                 finally:
                     tmp_path.unlink(missing_ok=True)
 
+        # UI 去 AI 味与视觉规范静态门禁 (ui_anti_slop)
+        anti_slop_errors: list[str] = []
+        css_text = app_css.read_text(encoding="utf-8") if app_css.exists() else ""
+        for req_tok in ("body::before", "bg-light.webp", "bg-dark.webp", "@media print", "--fs-", "nth-child(even)"):
+            if req_tok not in css_text:
+                anti_slop_errors.append(f"ui_anti_slop: site/assets/app.css 缺少规范项 {req_tok}")
+        css_no_root = re.sub(r":root(?:\[[^\]]+\])?\s*\{[^}]*\}", "", css_text, flags=re.S)
+        raw_px_fs = re.findall(r"font-size\s*:\s*[0-9.]+px", css_no_root)
+        if raw_px_fs:
+            anti_slop_errors.append(f"ui_anti_slop: app.css 在 :root 外仍有 {len(raw_px_fs)} 处原始 px 字号")
+        thick_bl = re.findall(r"border-left[^;\n]*(?:[3-9]|\d{2,})px", css_text)
+        if thick_bl:
+            anti_slop_errors.append(f"ui_anti_slop: app.css 存在 {len(thick_bl)} 处 >=3px 左侧粗色条")
+        if "animate-pulse" in css_text or "animate-pulse" in html_text:
+            anti_slop_errors.append("ui_anti_slop: 检测到禁用动画 animate-pulse")
+        static_html = re.sub(r"<script\b[^>]*>.*?</script>", "", html_text, flags=re.S | re.I)
+        static_html = re.sub(r"<style\b[^>]*>.*?</style>", "", static_html, flags=re.S | re.I)
+        static_emojis = re.findall(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]", static_html)
+        if static_emojis:
+            anti_slop_errors.append(f"ui_anti_slop: 静态 HTML 残留 {len(static_emojis)} 处装饰性 emoji")
+        banned_cdns = re.findall(r"https?://(?:fonts\.googleapis\.com|fonts\.gstatic\.com|unpkg\.com|cdnjs\.cloudflare\.com|cdn\.tailwindcss\.com)[^\"'\s>]+", html_text)
+        if banned_cdns:
+            anti_slop_errors.append(f"ui_anti_slop: 检测到禁用外链 CDN {banned_cdns[:2]}")
+        if "brand-mark.png" not in html_text:
+            anti_slop_errors.append("ui_anti_slop: index.html 未引用 brand-mark.png")
+        ui_anti_slop_status = "PASS" if not anti_slop_errors else "FAIL"
+        site_errors.extend(anti_slop_errors)
+
         site_status = "PASS" if not site_errors else "FAIL"
         print(
-            f"\n[{site_status}] site/ 产物、常数联动与门禁校验 | "
+            f"\n[{site_status}] site/ 产物、常数联动与门禁校验 | ui_anti_slop: {ui_anti_slop_status} | "
             f"index.html {index_html_kb} KB · app.css {app_css_kb} KB · analytics.js {analytics_js_kb} KB · "
             f"index.js {index_js_kb} KB · {len(shard_files)}分片(max {max_shard_kb} KB) · 16桶VLQ · constants.js {constants_js_kb} KB · 隐私泄漏 {privacy_leaks}"
         )

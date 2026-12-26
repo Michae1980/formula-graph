@@ -1080,6 +1080,12 @@ def main() -> int:
         shutil.copy2(app_css_src, a_dir / "app.css")
         shutil.copy2(analytics_js_src, a_dir / "analytics.js")
         shutil.copy2(search_loader_src, a_dir / "search_loader.js")
+        proto_assets = repo_root / "prototype" / "assets"
+        if a_dir.resolve() != proto_assets.resolve():
+            for img_name in ("bg-light.webp", "bg-dark.webp", "brand-mark.png"):
+                img_src = proto_assets / img_name
+                if img_src.exists():
+                    shutil.copy2(img_src, a_dir / img_name)
 
     write_target_tree(repo_root / "prototype")
     site_dir = repo_root / "site"

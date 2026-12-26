@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="数理图谱" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="icon" type="image/png" href="./assets/brand-mark.png" />
   <title>数理知识图谱 · 动态视图引擎</title>
   <!-- 在线时自动加载 KaTeX 渲染出版级数学公式；离线时无缝回退到内置原生公式渲染器 -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
@@ -43,7 +43,7 @@
     <header class="topbar">
       <div class="topbar-main">
         <div class="brand">
-          <div class="brand-badge">∑</div>
+          <img src="./assets/brand-mark.png" alt="数理知识图谱" class="brand-mark" width="34" height="34" />
           <div>
             <div class="brand-title">数理知识图谱 · 动态视图引擎</div>
             <div class="brand-sub" id="statsSubtitle">加载中...</div>
@@ -258,7 +258,7 @@
         <div class="drawer-history-bar" id="drawerHistoryBar" aria-label="浏览记录与快捷返回">
           <button type="button" class="mini-btn" id="navBackBtn" onclick="goBackFormula()" disabled title="暂无上一个浏览记录">← 返回</button>
           <select class="history-select" id="recentFormulasSelect" aria-label="最近浏览的对象" onchange="jumpToRecentFormula(this.value)">
-            <option value="">🕒 最近浏览（0 项）</option>
+            <option value="">最近浏览（0 项）</option>
           </select>
           <button type="button" class="mini-btn primary" id="comparePrevBtn" onclick="checkPathWithPrevFormula()" style="display:none" title="查找上一个浏览对象与当前对象之间的推导路径">⇄ 查与上项路径</button>
         </div>
@@ -267,9 +267,9 @@
     </main>
 
     <nav class="mobile-nav" aria-label="移动端视图切换">
-      <button class="mobile-nav-btn active" data-pane="canvas">🗺 图谱画布</button>
-      <button class="mobile-nav-btn" data-pane="formula">📐 对象详情</button>
-      <button class="mobile-nav-btn" data-pane="derivation">🔀 分级推导</button>
+      <button class="mobile-nav-btn active" data-pane="canvas">图谱画布</button>
+      <button class="mobile-nav-btn" data-pane="formula">对象详情</button>
+      <button class="mobile-nav-btn" data-pane="derivation">分级推导</button>
     </nav>
   </div>
 
@@ -277,7 +277,7 @@
   <div class="modal-backdrop" id="localWorkspaceModal" role="dialog" aria-modal="true" aria-labelledby="localWsModalTitle">
     <div class="modal-card wide">
       <div class="modal-head">
-        <h3 id="localWsModalTitle">📦 离线个人工作区（本地修订与自定义公式）</h3>
+        <h3 id="localWsModalTitle">离线个人工作区（本地修订与自定义公式）</h3>
         <button class="mini-btn" type="button" onclick="closeLocalWorkspaceModal()">关闭</button>
       </div>
       <div class="local-summary-bar" id="localWsSummary"></div>
@@ -286,7 +286,7 @@
         <button class="mini-btn" type="button" onclick="exportLocalPatch()">⬇ 导出 JSON 补丁包</button>
         <button class="mini-btn" type="button" onclick="triggerImportLocalPatch('merge')">⬆ 导入补丁包（合并）</button>
         <button class="mini-btn" type="button" onclick="triggerImportLocalPatch('replace')">⬆ 导入并覆盖</button>
-        <button class="mini-btn danger" type="button" onclick="clearAllLocalChanges()">🗑 清空本地改动</button>
+        <button class="mini-btn danger" type="button" onclick="clearAllLocalChanges()">清空本地改动</button>
       </div>
       <div class="local-item-list" id="localWsList"></div>
       <p style="font-size:11.5px; color:var(--ink-muted); margin:10px 0 0;">
@@ -298,7 +298,7 @@
   <div class="modal-backdrop" id="localEditorModal" role="dialog" aria-modal="true" aria-labelledby="localEditorTitle">
     <div class="modal-card wide">
       <div class="modal-head">
-        <h3 id="localEditorTitle">✎ 编辑本地公式</h3>
+        <h3 id="localEditorTitle">编辑本地公式</h3>
         <button class="mini-btn" type="button" onclick="closeLocalEditorModal()">关闭</button>
       </div>
       <div id="localEditorBanner" style="display:none; margin-bottom:10px; padding:8px 10px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12px; color:var(--ink-secondary);"></div>
@@ -356,7 +356,7 @@
 
         <div class="local-section">
           <div class="local-section-head">
-            <h4>🕸 自定义推导关联（挂接到现有或本地对象）</h4>
+            <h4>自定义推导关联（挂接到现有或本地对象）</h4>
             <button type="button" class="mini-btn primary" onclick="addEditorLinkRow()">＋ 添加推导边</button>
           </div>
           <div id="leLinksList"></div>
@@ -365,11 +365,11 @@
         <div class="local-editor-foot">
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="mini-btn danger" id="leRestoreBtn" style="display:none;" onclick="restoreCurrentEditorFormula()">↺ 还原官方版</button>
-            <button type="button" class="mini-btn danger" id="leDeleteBtn" style="display:none;" onclick="deleteCurrentEditorFormula()">🗑 删除本地对象</button>
+            <button type="button" class="mini-btn danger" id="leDeleteBtn" style="display:none;" onclick="deleteCurrentEditorFormula()">删除本地对象</button>
           </div>
           <div style="display:flex; gap:8px;">
             <button type="button" class="mini-btn" onclick="closeLocalEditorModal()">取消</button>
-            <button type="submit" class="mini-btn primary">💾 保存到本地工作区</button>
+            <button type="submit" class="mini-btn primary">保存到本地工作区</button>
           </div>
         </div>
       </form>
@@ -1874,7 +1874,7 @@
               <button class="mini-btn" onclick="exportDerivationLectureMd('${f.id}')" title="自动回溯前置依赖拓扑序，导出主题推导链 Markdown 讲义">${uiIcon("icon-file-md")}导出推导讲义 (.md)</button>
               <button class="mini-btn" onclick="openLocalEditorModal('${f.id}')">${uiIcon("icon-edit")}本地编辑</button>
               ${f._local_status === "modified" ? `<button class="mini-btn danger" onclick="restoreOfficialFormula('${f.id}')">↺ 还原官方版</button>` : ""}
-              ${f._local_status === "custom" ? `<button class="mini-btn danger" onclick="deleteCustomLocalFormula('${f.id}')">🗑 删除本地对象</button>` : ""}
+              ${f._local_status === "custom" ? `<button class="mini-btn danger" onclick="deleteCustomLocalFormula('${f.id}')">删除本地对象</button>` : ""}
             </div>
           </div>
 
@@ -1996,7 +1996,7 @@
         : "暂无上一个浏览记录";
 
       const recent = state.recentFormulaIds.filter(id => formulaById[id]);
-      sel.innerHTML = `<option value="">🕒 最近浏览（${recent.length} 项）</option>` + recent.map((id, idx) => {
+      sel.innerHTML = `<option value="">最近浏览（${recent.length} 项）</option>` + recent.map((id, idx) => {
         const item = formulaById[id];
         const tag = id === state.selectedFormulaId ? "[当前] " : "";
         return `<option value="${id}">${idx + 1}. ${tag}${escapeHTML(item.name)}</option>`;
